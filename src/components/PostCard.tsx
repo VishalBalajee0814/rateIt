@@ -68,6 +68,14 @@ function SparklesIcon() {
   );
 }
 
+function TrashIcon() {
+  return (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6" />
+    </svg>
+  );
+}
+
 
 export default function PostCard({ post }: { post: RatePost }) {
   const [avg, setAvg] = useState(post.avg_rating || 0);
@@ -77,7 +85,7 @@ export default function PostCard({ post }: { post: RatePost }) {
   const [comment, setComment] = useState('');
   const [commentCount, setCommentCount] = useState(post.comment_count || 0);
   const [msg, setMsg] = useState('');
-  
+
   // New interactive states
   const [userRating, setUserRating] = useState<number | null>(null);
   const [showComments, setShowComments] = useState(false);
@@ -89,6 +97,7 @@ export default function PostCard({ post }: { post: RatePost }) {
   const [loadingAi, setLoadingAi] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<any | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const profileHref = `/profile/${post.profiles?.username || post.user_id}`;
 
@@ -147,6 +156,47 @@ export default function PostCard({ post }: { post: RatePost }) {
     setShowAiAnalysis(nextShow);
     if (nextShow && !aiAnalysis) {
       fetchAiAnalysis();
+    }
+  };
+
+  const onDeletePost = async () => {
+    if (!window.confirm('Are you sure you want to delete this post? This action cannot be undone.')) {
+      return;
+    }
+
+    setDeleting(true);
+    setMsg('Deleting post...');
+
+    try {
+      // 1. Delete engagements to prevent foreign key constraints
+      await Promise.all([
+        supabase.from('likes').delete().eq('post_id', post.id),
+        supabase.from('comments').delete().eq('post_id', post.id),
+        supabase.from('ratings').delete().eq('post_id', post.id),
+      ]);
+
+      // 2. Clean up storage media if present
+      if (post.media_url) {
+        const parts = post.media_url.split('/public/post-media/');
+        if (parts.length > 1) {
+          const filePath = parts[1];
+          await supabase.storage.from('post-media').remove([filePath]);
+        }
+      }
+
+      // 3. Delete the post
+      const { error } = await supabase.from('posts').delete().eq('id', post.id);
+
+      if (error) {
+        setMsg(`Failed to delete post: ${error.message}`);
+        setDeleting(false);
+      } else {
+        setMsg('Post deleted successfully.');
+        window.location.reload();
+      }
+    } catch (err: any) {
+      setMsg(`An error occurred: ${err.message}`);
+      setDeleting(false);
     }
   };
 
@@ -228,7 +278,7 @@ export default function PostCard({ post }: { post: RatePost }) {
       return;
     }
     const user = session.session.user;
-    
+
     if (liked) {
       // Unlike functionality
       const { error } = await supabase.from('likes').delete().eq('post_id', post.id).eq('user_id', user.id);
@@ -291,6 +341,15 @@ export default function PostCard({ post }: { post: RatePost }) {
     return map[n] || 'bg-[#1a1a1a] text-white';
   };
 
+  if (deleting) {
+    return (
+      <article className="post-card p-8 text-center flex items-center justify-center gap-3">
+        <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-red-500 border-t-transparent" />
+        <span className="text-sm font-semibold text-[#888]">Deleting your post...</span>
+      </article>
+    );
+  }
+
   return (
     <article className="post-card fade-up w-full">
       <div className="flex items-center gap-4 p-4">
@@ -303,8 +362,19 @@ export default function PostCard({ post }: { post: RatePost }) {
           </Link>
           <div className="text-sm text-[#444444]">{new Date(post.created_at).toLocaleDateString()}</div>
         </div>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
           <div className={`badge ${nicheBadge(post.niche)} text-xs capitalize`}>{post.niche}</div>
+          {currentUser && currentUser.id === post.user_id && (
+            <button
+              type="button"
+              onClick={onDeletePost}
+              className="text-red-500/80 hover:text-red-400 p-1.5 rounded-lg hover:bg-red-500/10 transition-colors cursor-pointer"
+              title="Delete post"
+              aria-label="Delete post"
+            >
+              <TrashIcon />
+            </button>
+          )}
         </div>
       </div>
 
