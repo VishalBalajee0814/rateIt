@@ -60,6 +60,15 @@ function SendIcon() {
   );
 }
 
+function SparklesIcon() {
+  return (
+    <svg className="h-3.5 w-3.5 text-[#a78bfa]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
+    </svg>
+  );
+}
+
+
 export default function PostCard({ post }: { post: RatePost }) {
   const [avg, setAvg] = useState(post.avg_rating || 0);
   const [count, setCount] = useState(post.rating_count || 0);
@@ -75,7 +84,14 @@ export default function PostCard({ post }: { post: RatePost }) {
   const [commentsList, setCommentsList] = useState<any[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
 
+  const [showAiAnalysis, setShowAiAnalysis] = useState(false);
+  const [aiAnalysis, setAiAnalysis] = useState<any | null>(null);
+  const [loadingAi, setLoadingAi] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<any | null>(null);
+
   const profileHref = `/profile/${post.profiles?.username || post.user_id}`;
+
 
   const fetchComments = async () => {
     setLoadingComments(true);
@@ -89,6 +105,51 @@ export default function PostCard({ post }: { post: RatePost }) {
     }
     setLoadingComments(false);
   };
+
+  const fetchAiAnalysis = async () => {
+    setLoadingAi(true);
+    setAiError(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (!token) {
+        setAiError('User session not found.');
+        setLoadingAi(false);
+        return;
+      }
+
+      const res = await fetch('/api/analyze-post', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          postId: post.id,
+          accessToken: token,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setAiError(data.error || 'Failed to analyze feedback.');
+      } else {
+        setAiAnalysis(data.analysis);
+      }
+    } catch (err: any) {
+      setAiError(err.message || 'An error occurred during analysis.');
+    } finally {
+      setLoadingAi(false);
+    }
+  };
+
+  const toggleAiAnalysis = () => {
+    const nextShow = !showAiAnalysis;
+    setShowAiAnalysis(nextShow);
+    if (nextShow && !aiAnalysis) {
+      fetchAiAnalysis();
+    }
+  };
+
 
   // Check active user interactions and dynamic counts on mount
   useEffect(() => {
@@ -109,6 +170,7 @@ export default function PostCard({ post }: { post: RatePost }) {
 
       // 2. Fetch active user rating and like status
       if (user) {
+        setCurrentUser(user);
         const [ratingRes, likeRes] = await Promise.all([
           supabase.from('ratings').select('score').eq('post_id', post.id).eq('user_id', user.id).maybeSingle(),
           supabase.from('likes').select('*').eq('post_id', post.id).eq('user_id', user.id).maybeSingle()
@@ -120,7 +182,10 @@ export default function PostCard({ post }: { post: RatePost }) {
         if (likeRes.data) {
           setLiked(true);
         }
+      } else {
+        setCurrentUser(null);
       }
+
     };
 
     loadEngagement();
@@ -280,8 +345,120 @@ export default function PostCard({ post }: { post: RatePost }) {
 
         {showComments && (
           <div className="mt-4 border-t border-[#1f1f1f] pt-4 fade-up">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-[#666] mb-3">Feedback</h4>
+            <div className="flex items-center justify-between mb-3">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#666]">Feedback</h4>
+              {currentUser && currentUser.id === post.user_id && (
+                <button
+                  type="button"
+                  onClick={toggleAiAnalysis}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#8B5CF6] hover:text-[#a78bfa] transition-colors cursor-pointer"
+                >
+                  <SparklesIcon />
+                  {showAiAnalysis ? 'Hide AI Analysis' : 'AI Analysis'}
+                </button>
+              )}
+            </div>
+
+            {showAiAnalysis && currentUser && currentUser.id === post.user_id && (
+              <div className="mt-3 mb-5 rounded-2xl border border-purple-500/10 bg-[#12101e]/60 p-4 backdrop-blur-md fade-up">
+                <div className="flex items-center justify-between border-b border-[#2d224d] pb-2.5 mb-3">
+                  <div className="flex items-center gap-2">
+                    <SparklesIcon />
+                    <span className="text-xs font-bold uppercase tracking-wider text-purple-300">AI Sentiment Analysis</span>
+                  </div>
+                  {!loadingAi && aiAnalysis && (
+                    <button
+                      type="button"
+                      onClick={fetchAiAnalysis}
+                      className="text-[10px] text-purple-400 hover:text-purple-300 font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Recalculate analysis"
+                    >
+                      <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                      </svg>
+                      Recalculate
+                    </button>
+                  )}
+                </div>
+
+                {loadingAi ? (
+                  <div className="flex flex-col items-center justify-center py-6 gap-2">
+                    <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-[#8B5CF6] border-t-transparent" />
+                    <span className="text-xs text-[#a78bfa] animate-pulse">Gemini is analyzing user feedback...</span>
+                  </div>
+                ) : aiError ? (
+                  <div className="text-xs text-red-400/90 border border-red-500/10 bg-red-950/20 rounded-xl p-3 leading-normal">
+                    ⚠️ {aiError}
+                  </div>
+                ) : aiAnalysis ? (
+                  <div className="space-y-4">
+                    {/* Sentiment & Summary */}
+                    <div>
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className="text-xs text-[#888]">Overall Sentiment:</span>
+                        {aiAnalysis.sentiment === 'positive' && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 bg-emerald-950/40 border border-emerald-800/40 text-emerald-400 rounded-full capitalize">
+                            Positive 🟢
+                          </span>
+                        )}
+                        {aiAnalysis.sentiment === 'mixed' && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-950/40 border border-amber-800/40 text-amber-400 rounded-full capitalize">
+                            Mixed 🟡
+                          </span>
+                        )}
+                        {aiAnalysis.sentiment === 'critical' && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 bg-red-950/40 border border-red-800/40 text-red-400 rounded-full capitalize">
+                            Critical 🔴
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#d8d8de] leading-relaxed bg-white/5 border border-white/5 rounded-xl p-3">
+                        "{aiAnalysis.summary}"
+                      </p>
+                    </div>
+
+                    {/* Grid for Positives & Negatives */}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-emerald-500/5 bg-emerald-950/5 p-3">
+                        <h5 className="text-[11px] font-bold text-emerald-400 mb-2 flex items-center gap-1.5">
+                          <span className="text-emerald-500">✓</span> What People Liked
+                        </h5>
+                        <ul className="text-[11px] text-[#ccc] space-y-1.5 list-disc pl-4 leading-normal">
+                          {aiAnalysis.positives?.map((item: string, idx: number) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="rounded-xl border border-red-500/5 bg-red-950/5 p-3">
+                        <h5 className="text-[11px] font-bold text-red-400 mb-2 flex items-center gap-1.5">
+                          <span className="text-red-500">⚠</span> Constructive Critiques
+                        </h5>
+                        <ul className="text-[11px] text-[#ccc] space-y-1.5 list-disc pl-4 leading-normal">
+                          {aiAnalysis.negatives?.map((item: string, idx: number) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    {/* Recommendations */}
+                    <div className="rounded-xl border border-indigo-500/10 bg-indigo-950/10 p-3">
+                      <h5 className="text-[11px] font-bold text-indigo-300 mb-2 flex items-center gap-1.5">
+                        💡 Recommendations for Improvement
+                      </h5>
+                      <ul className="text-[11px] text-[#ccc] space-y-1.5 list-decimal pl-4 leading-normal">
+                        {aiAnalysis.recommendations?.map((item: string, idx: number) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )}
+
             {loadingComments && commentsList.length === 0 ? (
+
               <div className="flex items-center justify-center py-4">
                 <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-[#8B5CF6] border-t-transparent" />
                 <span className="ml-2 text-xs text-[#666]">Loading...</span>
